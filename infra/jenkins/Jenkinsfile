@@ -14,10 +14,11 @@ pipeline {
         )
     }
 
+    // REGISTRY and VPS_HOST are Jenkins-wide variables (vps-infrastructure,
+    // roles/jenkins/templates/casc.yml.j2), the same ones judicabot-deploy uses. They follow
+    // production when it moves; a literal address here keeps deploying to the old server.
     environment {
-        REGISTRY    = 'zot.web.vespiridion.org'
-        IMAGE       = "${REGISTRY}/losprompteros/decabot"
-        VPS_HOST    = 'ubuntu@148.113.172.15'
+        IMAGE       = "${env.REGISTRY}/losprompteros/decabot"
         VPS_APP_DIR = '/opt/decabot'
         APP_URL     = 'https://decabot.web.vespiridion.org'
     }
@@ -236,12 +237,25 @@ pipeline {
                         error 'Health check failed and there is no labelled previous revision to roll back to. Inspect the host.'
                     }
                     echo "Health check failed — rolling back to ${env.PREV_SHA}"
+                    // Move :latest in the registry, not only on the VPS. Compose is pinned to
+                    // :latest, so a retag that exists only on the host is undone by the next
+                    // `docker compose pull` (an Ansible run of the decabot role, or the next
+                    // deploy), which would bring the broken image back. Logging in again here
+                    // because another job's post step may have run `docker logout` meanwhile.
+                    withCredentials([usernamePassword(
+                        credentialsId: 'zot-registry-creds',
+                        usernameVariable: 'REG_USER',
+                        passwordVariable: 'REG_PASS'
+                    )]) {
+                        sh '''
+                            echo "$REG_PASS" | docker login $REGISTRY -u "$REG_USER" --password-stdin
+                            docker buildx imagetools create -t $IMAGE:latest $IMAGE:$PREV_SHA
+                        '''
+                    }
                     sshagent(credentials: ['vps-ssh-key']) {
                         sh '''
                             ssh -o StrictHostKeyChecking=no $VPS_HOST \
-                              "docker pull $IMAGE:$PREV_SHA \
-                               && docker tag $IMAGE:$PREV_SHA $IMAGE:latest \
-                               && cd $VPS_APP_DIR && docker compose up -d"
+                              "cd $VPS_APP_DIR && docker compose pull && docker compose up -d"
                         '''
                     }
                     error "Health check failed after deploying ${env.GIT_SHA}. Rolled back to ${env.PREV_SHA}."
