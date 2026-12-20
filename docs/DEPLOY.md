@@ -40,7 +40,7 @@ there, because the image is not built from them.
 carries its revision:
 
 ```bash
-ssh ubuntu@148.113.172.15 \
+ssh ubuntu@<production host> \
   "docker inspect --format '{{index .Config.Labels \"org.opencontainers.image.revision\"}}' \
    zot.web.vespiridion.org/losprompteros/decabot:latest"
 ```
@@ -79,15 +79,21 @@ an ad-hoc module run never loads the vault and `ansible_host` comes out undefine
 ## Roll back
 
 The pipeline rolls itself back when the post-deploy health gate fails: it re-points
-`:latest` at the previous revision's tag and brings the stack up again, then fails the
-build. To do it by hand for a revision that passed the gate but is wrong anyway:
+`:latest` at the previous revision's tag in the registry, brings the stack up again, then
+fails the build. To do it by hand for a revision that passed the gate but is wrong anyway:
 
 ```bash
-ssh ubuntu@148.113.172.15
+ssh ubuntu@<production host>
 docker pull zot.web.vespiridion.org/losprompteros/decabot:<sha>
 docker tag zot.web.vespiridion.org/losprompteros/decabot:{<sha>,latest}
 cd /opt/decabot && docker compose up -d
 ```
+
+That retag exists only on the host. Also move it in the registry, or the next
+`docker compose pull` (an Ansible run of the `decabot` role, or the next deploy) brings
+the bad revision back: `docker buildx imagetools create -t
+zot.web.vespiridion.org/losprompteros/decabot:latest
+zot.web.vespiridion.org/losprompteros/decabot:<sha>`, from a machine logged in to Zot.
 
 Every build pushes `:<git-short-sha>` alongside `:latest`, so any past revision is
 still there to roll back to. Compose stays pinned to `:latest` — the role never changes.
